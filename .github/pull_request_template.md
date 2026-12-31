@@ -14,25 +14,20 @@ Criteria: <!-- IDs from ACCEPTANCE.md, e.g. EXP-1, EXP-3 -->
 
 ## Evidence
 
-<!-- Paste real results. Leave a box empty if you did not run the check, and say why. -->
+<!-- Paste real results. If you did not run a check, say so and why. -->
 
-- [ ] `dart format --output=none --set-exit-if-changed .`:
-- [ ] `flutter analyze`:
-- [ ] `flutter test`:
-- [ ] Ran on (device, Android version):
-
-Not verified:
+- `dart format --output=none --set-exit-if-changed .`:
+- `flutter analyze`:
+- `flutter test`:
+- Ran on (device, Android version):
+- Not verified:
 
 <!-- For visible changes, add screenshots with invented data only. -->
 
-## Checklist
+## Notes for the reviewer
 
-- [ ] No secrets, real personal data or ledger contents in code, logs or screenshots
-- [ ] Loading, empty and error states handled, or not applicable
-- [ ] Checked with large text and a screen reader, or not applicable
-- [ ] New packages approved by the team, or none added
-- [ ] `ARCHITECTURE.md`, ADRs and `NOTES.md` updated, or not needed
-- [ ] I can explain every line of this change
+<!-- Only what applies: privacy or personal data, loading/empty/error states, accessibility,
+     new packages, and changes to ARCHITECTURE.md, ADRs or NOTES.md. -->
 
 ## AI assistance
 
