@@ -1,227 +1,117 @@
-# Mood Tracker – Architecture
+# Erasmus Split: architecture
 
-Reference document for planning new features. It describes the app **as it is today**
-(checkpoint `1.0.0+1`), the rules every change must respect, and a template for
-planning a feature against this architecture.
+## Purpose
 
----
+Erasmus Split helps exchange students record shared expenses in several currencies and
+see who owes whom. The phone holds the ledger; the network is optional.
 
-## 1. Context
+> **Status, 31 December 2026: target design.** Today `lib/` contains only `main.dart`
+> with an empty screen. See [Not yet built](#not-yet-built).
 
-| Item | Value |
-|---|---|
-| Purpose | Log a daily mood score (1–10) with an optional note; review history and summary |
-| Audience | Students of a mobile software engineering course (code must stay readable) |
-| Platform | Flutter (Dart SDK `^3.9.0`), Material 3; Android, iOS, web |
-| Dependencies | `flutter`, `intl` (date formatting). Dev: `flutter_test`, `flutter_lints` |
-| Data | Invented, hardcoded sample entries only. No persistence, no network, no accounts |
-| Regulatory frame | Treated as a medical app: GDPR (mood data = health data) and MDR constraints apply |
+## Layers
 
----
-
-## 2. Layered structure
+Dependencies point down only.
 
 ```mermaid
 flowchart TD
-    main["main.dart<br/>MoodTrackerApp (MaterialApp, theme)"]
-    subgraph Presentation
-        screens["screens/<br/>HomeScreen (stateful)"]
-        widgets["widgets/<br/>MoodFilterBar · MoodSummary · MoodCard · MoodScoreIndicator"]
-    end
-    subgraph Domain
-        models["models/<br/>MoodEntry · averageScore() · ScoreRange · filterEntries()"]
-    end
-    subgraph Data
-        data["data/<br/>sampleEntries (synthetic)"]
-    end
-
-    main --> screens
-    main --> data
-    screens --> widgets
-    screens --> models
-    widgets --> models
-    data --> models
+    R["router.dart"] --> S["screens/"]
+    S --> W["widgets/"]
+    S --> N["state/<br/>Riverpod notifiers"]
+    N --> D["data/<br/>repositories"]
+    N --> L["domain/<br/>pure rules"]
+    W --> M["models/"]
+    L --> M
+    D --> M
+    D --> DB[("SQLite")]
+    D --> FX["Frankfurter API"]
+    D -.->|"proposed, ADR-0002"| SB["Supabase"]
 ```
 
-| Layer | Folder | Responsibility | May depend on |
+| Layer | Folder | Contains | May depend on |
 |---|---|---|---|
-| Composition root | `lib/main.dart` | Creates `MaterialApp`, theme, injects data into the first screen | all layers |
-| Presentation – screens | `lib/screens/` | One file per screen; owns screen-level state; composes widgets | widgets, models |
-| Presentation – widgets | `lib/widgets/` | Reusable UI pieces; receive data and callbacks via constructor | models, other widgets |
-| Domain | `lib/models/` | Immutable entities and **pure** functions (no Flutter imports) | nothing (Dart core only) |
-| Data | `lib/data/` | Source of entries (today: a constant list) | models |
+| App | `lib/main.dart`, `lib/router.dart` | Start-up, theme, route table | everything |
+| Screens | `lib/screens/` | One file per screen; local UI state only | state, widgets, models |
+| Widgets | `lib/widgets/` | Reusable UI; data in, callbacks out | models |
+| State | `lib/state/` | Riverpod providers that own shared and asynchronous state | data, domain, models |
+| Domain | `lib/domain/` | Pure functions: splits, conversion, balances, settlement suggestions | models |
+| Data | `lib/data/` | Repositories, database, API clients, JSON format | models |
+| Models | `lib/models/` | Immutable `Group`, `Member`, `Expense`, `Split`, `Settlement`, `ExchangeRate` | Dart only |
 
-**Dependency rule:** arrows point downward only. `models/` never imports Flutter,
-widgets, or data. Widgets never import `data/` – they get data from their parent.
+## Routes
 
----
+Routes carry IDs only. Each screen looks its data up, so it never shows an old copy.
 
-## 3. Components
-
-### Domain (`lib/models/`)
-
-| Element | Kind | Contract |
-|---|---|---|
-| `MoodEntry` | immutable class | `score` (1–10, asserted), `note` (`String?`, `null` = no note), `createdAt` |
-| `averageScore(List<MoodEntry>)` | pure function | Mean score, or `null` for an empty list |
-| `ScoreRange` | enum | `all`, `low` (1–4), `okay` (5–7), `good` (8–10); `label`, `min`, `max`, `contains()` |
-| `filterEntries(entries, range, query)` | pure function | Returns a **new** list, original order kept; query is trimmed and case-insensitive; empty query matches all; non-empty query never matches a `null` note |
-
-### Presentation
-
-| Widget | Type | Inputs | Owns |
-|---|---|---|---|
-| `HomeScreen` | Stateful | `entries` | `_range`, `_query` (filter state) |
-| `MoodFilterBar` | Stateful | `selectedRange`, `onRangeChanged`, `onQueryChanged` | `TextEditingController` (created once, disposed) |
-| `MoodSummary` | Stateless | `entries` | – |
-| `MoodCard` | Stateless | `entry` | – |
-| `MoodScoreIndicator` | Stateless | `score`, `size` | – (colour mapping, semantics label) |
-
-### Data
-
-| Element | Notes |
+| Path | Screen |
 |---|---|
-| `sampleEntries` | Hardcoded synthetic list, newest first. Never put real personal data here |
+| `/` | Group list |
+| `/groups/new` | Create group |
+| `/groups/:groupId` | Ledger: expenses and balances |
+| `/groups/:groupId/expenses/new` | Add expense |
+| `/groups/:groupId/expenses/:expenseId` | Expense detail and edit |
+| `/groups/:groupId/settle` | Suggestions and recorded payments |
+| `/groups/:groupId/share` | Summary preview and JSON export |
+| `/account` † | Sign in, backup, delete account |
+| anything else, or an unknown ID | Not found |
 
----
+† Depends on [ADR-0002](docs/decisions/0002-optional-account-and-cloud-backup.md), proposed.
 
-## 4. State and data flow
+## Where state lives
 
-State lives in the **closest common ancestor** of the widgets that need it.
-Data flows down via constructors; events flow up via callbacks (`ValueChanged<T>`).
-
-```mermaid
-sequenceDiagram
-    actor User
-    participant Bar as MoodFilterBar
-    participant Home as HomeScreen (State)
-    participant Filter as filterEntries()
-    participant UI as MoodSummary / MoodCard
-
-    User->>Bar: taps range / types query
-    Bar->>Home: onRangeChanged / onQueryChanged
-    Home->>Home: setState(_range / _query)
-    Home->>Filter: filterEntries(entries, range, query)
-    Filter-->>Home: new visible list
-    Home->>UI: rebuild with visible entries
-```
-
-| State | Owner | Why there |
-|---|---|---|
-| Entry list | `main.dart` → `HomeScreen.entries` | Single source; injected so tests can pass their own list |
-| Selected range, query | `_HomeScreenState` | Needed by both summary and history |
-| Search text controller | `_MoodFilterBarState` | Only the text field needs it |
-
-No state-management package is used. `setState` is sufficient at this size; revisit
-only when state must be shared across screens (see §7).
-
----
-
-## 5. Cross-cutting rules
-
-| Area | Rule |
+| State | Owner |
 |---|---|
-| Immutability | Never mutate a list or entry you received; build a new one |
-| Lifecycle | Controllers/streams are created once in `State` and released in `dispose()` |
-| UI kit | Material widgets only; colours from `Theme.of(context)` (seed: teal) |
-| Layout | Content constrained to `maxWidth: 640`; must not overflow on narrow phones |
-| Accessibility | Meaningful `semanticsLabel`/`tooltip` on non-text information (e.g. score circle, icon buttons) |
-| Language | User-visible text in English |
-| Privacy (GDPR) | Mood entries are health data: no logging of entries, no analytics, no network transfer without an explicit, documented legal basis and consent |
-| MDR | Keep features descriptive (show what the user logged). Any feature that interprets scores (diagnosis, alerts, recommendations) changes the regulatory class and needs a separate decision |
-| Dependencies | No new packages without approval (`pubspec.yaml` is protected) |
-| Simplicity | Prefer the simplest readable solution; abstractions only when a second use appears |
+| Stored groups, expenses, settlements and rates | SQLite, through one repository per type |
+| What the screens show | One notifier per feature in `lib/state/` |
+| Balances and suggestions | Nobody stores them: calculated in `domain/` from the ledger |
+| Text being typed, form keys, selected chips | The form's own `State` |
+| Session † | The Supabase client, behind the account repository |
 
----
+## Data flow
 
-## 6. Quality gate and tests
+**Writing an expense:** screen → notifier → `domain/` validates and splits → repository
+writes one SQLite transaction → notifier replaces its state → every watching screen rebuilds.
 
-```bash
-flutter pub get
-flutter analyze   # must report "No issues found!"
-flutter test      # all tests must pass
-```
+**Reading a rate:** the notifier asks the rate repository, which returns the saved rate
+first, then requests a new one, saves it and returns it. API data never goes straight to a
+screen.
 
-| Test file | Covers |
-|---|---|
-| `test/mood_entry_test.dart` | `averageScore`, score validation |
-| `test/mood_filter_test.dart` | `ScoreRange` bands and edges, search rules, combined filters, immutability |
-| `test/widget_test.dart` | Home screen rendering, "No note" label, narrow/wide layouts, filtering and search via UI, state surviving rebuild, empty-result message |
+## Five questions per feature
 
-Test pyramid rule: business logic gets **unit tests** in `models/`; each user-visible
-acceptance criterion gets at least one **widget test**.
+| Feature | Where is the true copy? | How do we read? | How do we write? | How do we learn of outside changes? | What happens offline? |
+|---|---|---|---|---|---|
+| **Ledger**: local only | SQLite on this phone | Repository → notifier | Local transaction | There are none: one device owns the ledger | Everything works |
+| **Exchange rates**: cache first, then refresh | Frankfurter; on saved expenses, the stored rate | Saved rate, then refresh | Save each response; manual rates belong to the expense | On request, when adding an expense | Saved rate with its date, or a manual rate |
+| **Cloud backup** †: manual snapshot | The phone; the server holds a copy | Download when the user restores | Upload one snapshot per group, keyed by group ID | Compare revisions before each upload | Not available; the ledger is unaffected |
 
----
+- **Resending is harmless †:** an upload replaces the row with the same group ID, so a
+  repeated upload cannot create a duplicate.
+- **Conflicts are caught †:** each snapshot has a revision. If the server's revision is not
+  the one this phone last saw, the app asks before replacing it. It does not merge.
 
-## 7. Extension points
+## Privacy and data protection
 
-Where typical new features plug in, and what they would change.
-
-| Feature type | Where | Impact / decision needed |
+| Data | Where | Protection |
 |---|---|---|
-| New filter / statistic | New pure function in `models/` + widget in `widgets/` | Low. Unit-test the function first |
-| New reusable UI element | `widgets/` | Low. Stateless if possible |
-| New screen | `screens/<name>_screen.dart`; navigate with `Navigator.push(MaterialPageRoute(...))` | Low–medium. No router exists yet; introduce named routes/`go_router` only when there are several screens |
-| Add / edit entries | Entry list moves into a `State` (or a repository) above `HomeScreen`; form screen returns a new `MoodEntry` | Medium. Entries become mutable app state |
-| Persistence (local) | New repository interface in `data/` (e.g. `MoodRepository`), implementation injected in `main.dart` | High. New package, GDPR: encryption at rest, data deletion/export |
-| Sync / backend / accounts | New service layer behind the repository | High. GDPR (legal basis, DPA, transfer), MDR, security review |
-| App metadata (version, build) | Read at runtime from the platform | Needs a package (e.g. `package_info_plus`) → approval required |
-| Localisation | `intl` already present; `flutter_localizations` + ARB files | Medium. Touches every user-visible string |
+| Nicknames, expenses, settlements | SQLite, app-private folder | Encryption at rest and device backups: **open**, see ADR-0004 |
+| JSON export | Where the user sends it | Warning before export |
+| Email and password † | Supabase Auth | TLS; the app never stores the password |
+| Ledger snapshot † | Supabase database | TLS; Row Level Security per user; deleted with the account |
+| Session tokens † | Phone | Storage used by the SDK: **to verify**, see ADR-0002 |
 
-Recommended target shape when persistence arrives (not implemented):
+## Rules
 
-```mermaid
-flowchart LR
-    UI[screens / widgets] --> Repo[(MoodRepository<br/>interface in data/)]
-    Repo --> Impl1[InMemoryMoodRepository<br/>tests, sample data]
-    Repo --> Impl2[LocalMoodRepository<br/>encrypted storage]
-    UI --> Domain[models/ pure logic]
-```
+- Money is an integer in minor units ([ADR-0003](docs/decisions/0003-money-and-rounding.md)).
+- Repositories are the only way to reach stored or remote data
+  ([ADR-0001](docs/decisions/0001-layers-riverpod-go-router.md)).
+- A schema change is a new numbered migration with a test that keeps existing rows
+  ([ADR-0004](docs/decisions/0004-sqlite-and-android-first.md)).
+- Tests replace repositories through provider overrides; they never use the network.
+- Unit tests cover `domain/` and `data/`; each user-visible criterion in
+  [ACCEPTANCE.md](ACCEPTANCE.md) has at least one widget test.
 
----
+## Not yet built
 
-## 8. Feature planning template
+Everything except the empty shell in `lib/main.dart`: models, domain rules, database,
+router, screens, rates, account, backup, tests and CI. Remove items from this list in the
+pull request that builds them.
 
-Copy this section into the issue or plan for each new feature.
-
-```markdown
-### Feature: <name>  (issue #<n>)
-
-**Goal / user story:** As a <user>, I want <...> so that <...>.
-
-**Acceptance criteria:** (link ACCEPTANCE.md section or list them)
-- [ ] AC1 ...
-
-**Layer impact**
-| Layer | Files to add | Files to change |
-|---|---|---|
-| models/  | | |
-| data/    | | |
-| widgets/ | | |
-| screens/ | | |
-| main.dart| | |
-
-**State:** what new state exists, which widget owns it, why there.
-**Navigation:** entry point and back behaviour.
-**Dependencies:** new packages? (requires approval) / pubspec changes?
-**Privacy & regulatory:** does it store, send or interpret health data? GDPR/MDR notes.
-**Accessibility:** semantics labels, tooltips, text scaling, contrast.
-**Tests:** unit tests (models) and widget tests (one per AC).
-**Out of scope:** ...
-**Risks / open questions:** ...
-```
-
-### Example: "About the app" screen (from `ACCEPTANCE.md`)
-
-| Aspect | Plan |
-|---|---|
-| Entry point | `IconButton(Icons.info_outline, tooltip: 'About the app')` in `HomeScreen` `AppBar.actions` |
-| New files | `lib/screens/about_screen.dart` (stateless) |
-| Changed files | `lib/screens/home_screen.dart` (action + `Navigator.push`), `test/widget_test.dart` |
-| Description text | A `const String` (single source, English) |
-| Version from build | **Open decision:** `package_info_plus` (needs pubspec approval) vs. `--dart-define=APP_VERSION=...` at build time (no new package) |
-| Back button | Provided automatically by `AppBar` on a pushed route |
-| Design system | Same `Theme`, `Scaffold` + `AppBar`, `maxWidth: 640` constraint |
-| Accessibility | `tooltip` on the icon (VoiceOver label), `Semantics` labels on description and version |
-| Privacy / MDR | No health data involved |
-| Tests | Icon opens the screen; description and version visible; back returns to home; semantics label present |
+The package, Android, iOS and web configuration still use the old name `mood_tracker`.
