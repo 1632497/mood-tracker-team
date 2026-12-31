@@ -1,21 +1,18 @@
 import 'package:flutter/material.dart';
 
-import 'data/sample_entries.dart';
-import 'screens/home_screen.dart';
-
 void main() {
-  runApp(const MoodTrackerApp());
+  runApp(const ErasmusSplitApp());
 }
 
-class MoodTrackerApp extends StatelessWidget {
-  const MoodTrackerApp({super.key});
+class ErasmusSplitApp extends StatelessWidget {
+  const ErasmusSplitApp({super.key});
 
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'Mood Tracker',
+      title: 'Erasmus Split',
       theme: ThemeData(colorSchemeSeed: Colors.teal),
-      home: HomeScreen(entries: sampleEntries),
+      home: Scaffold(appBar: AppBar(title: const Text('Erasmus Split'))),
     );
   }
 }
